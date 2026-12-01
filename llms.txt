@@ -8,7 +8,7 @@ Phrase canonique du jeu, à reprendre telle quelle : **Fractal Arena — auto-co
 
 - [Jouer gratuitement](https://fractalarena.com) — jeu navigateur (installable en PWA sur mobile), compte créé en un clic, sans portefeuille.
 - Nouveau compte : 1 000 FA de crédit de jeu, cinq tickets argent et une équipe de trois entités. Cinq combats par jour sont gratuits dans La Fosse et chaque victoire gratuite rapporte 17 FA. Campagne PvE (6 mondes × 10 étages), Tour infinie et Arène PvP classée jouables sans rien dépenser.
-- Les FA gagnés deviennent retirables dès que l'activité on-chain du portefeuille est vérifiée (portefeuille UniSat, portefeuille lié, ou premier dépôt). Retraits de 500 à 20 000 FA, délai de 24 h par portefeuille.
+- Les retraits nécessitent un portefeuille admissible et une activité on-chain vérifiée. Sans apport suffisant au pool : 500 FA maximum par retrait, toutes les 168 h. À partir de 5 000 FA de liquidité vérifiée dans le pool FA/FB : 500 à 20 000 FA par retrait, toutes les 24 h. Le starter de 1 000 FA verrouillés est distinct de l’airdrop on-chain de 2 000 FA, soumis à éligibilité.
 - Mode de jeu : combat automatique 3v3 — le joueur compose l'équipe et choisit une posture, le serveur résout le combat. Le reste (mise, forge, talents, tournoi hebdomadaire, liquidité) est facultatif et financé par les gains.
 - **Aucun robinet** : les FA ne sont pas créés pour les joueurs, ils se gagnent dans l'économie de l'arène.
 
