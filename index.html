@@ -4,9 +4,6 @@
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self'; connect-src 'self' blob: https://fractal-arena-server-production.up.railway.app; base-uri 'self'; form-action 'none'; object-src 'none'"/>
-<!-- Marqueur JS : les sections animées ne sont masquées que si ce script a pu tourner.
-     Sans JS (bloqué, tronqué, erreur), la page reste lisible au lieu d'être vide. -->
-<script>document.documentElement.className+=' js';</script>
 
 <title>Arthefacte Games — Jeux indépendants on-chain sur Fractal Bitcoin</title>
 <meta name="description" content="Studio indépendant de jeux connectés à la blockchain Fractal Bitcoin, avec une économie réelle et transparente. Découvre Fractal Arena : combat 3v3 idle, campagne PvE, Tour infinie et Arène PvP — jouable sans installation."/>
@@ -258,7 +255,7 @@ body[data-motion="off"] .fa-bg{animation:none}
 .btn-ghost:hover{border-color:var(--c1);color:#fff;transform:translateY(-3px)}
 
 /* ============ SECTION HEADERS ============ */
-.section{padding:clamp(3rem,7vw,5rem) 0}
+.section{padding-block:clamp(3rem,7vw,5rem)}
 .kicker{font-family:'Orbitron',sans-serif;font-size:11px;font-weight:500;letter-spacing:4px;
   text-transform:uppercase;margin-bottom:.7rem;display:flex;align-items:center;gap:10px}
 .kicker::before{content:'';width:22px;height:1px;background:var(--c1)}
@@ -469,12 +466,11 @@ footer{border-top:1px solid var(--line);margin-top:3rem;padding:2.4rem 0}
 .foot-fine{max-width:60ch;line-height:1.5;font-size:.8rem!important}
 
 /* ============ SCROLL REVEAL ============ */
-/* Masquage conditionné à html.js : sans JavaScript (bloqué, script tronqué, erreur
-   précoce) le contenu reste VISIBLE au lieu de laisser une page vide. */
-html.js .reveal{opacity:0;transform:translateY(26px);transition:opacity .7s cubic-bezier(.2,.8,.2,1),transform .7s cubic-bezier(.2,.8,.2,1)}
-html.js .reveal.in{opacity:1;transform:none}
-@media (prefers-reduced-motion:reduce){html.js .reveal{opacity:1;transform:none;transition:none}}
-body[data-motion="off"] .reveal{opacity:1;transform:none;transition:none}
+/* Le contenu reste visible avant, pendant et sans animation. */
+@media (prefers-reduced-motion:no-preference){
+  body:not([data-motion="off"]) .reveal.in{animation:reveal-slide .45s cubic-bezier(.2,.8,.2,1)}
+}
+@keyframes reveal-slide{from{translate:0 6px}to{translate:0 0}}
 body[data-motion="off"] *{animation:none!important}
 
 /* ============ CONTACT ============ */
@@ -901,9 +897,8 @@ document.getElementById('guide').innerHTML=GUIDE.map((g,i)=>`
 /* ===== SCROLL REVEAL ===== */
 let io;
 function initReveal(){
-  /* threshold:0 + rootMargin : un seuil en POURCENTAGE ne se déclenche jamais sur une
-     section plus haute que le viewport (12 % du guide > 100 vh) — elle resterait
-     invisible à jamais. On révèle dès que le haut de la section entre dans l'écran. */
+  /* La détection du défilement ne sert qu'à l'animation facultative. */
+  if (typeof IntersectionObserver !== 'function') return;
   if(!io){io=new IntersectionObserver((es)=>{es.forEach(en=>{if(en.isIntersecting){en.target.classList.add('in');io.unobserve(en.target);}});},{threshold:0,rootMargin:'0px 0px -12% 0px'});}
   document.querySelectorAll('.page.active .reveal:not(.in)').forEach(el=>io.observe(el));
 }
@@ -1078,16 +1073,6 @@ window.parent&&window.parent.postMessage({type:'__edit_mode_available'},'*');
 /* ===== BOOT ===== */
 applyTweaks();
 initReveal();
-</script>
-<script>
-/* Filet de sécurité : si le script principal n'a pas pu définir initReveal (fichier
-   tronqué, erreur de parsing, panne réseau d'un <script src>), les sections .reveal
-   resteraient invisibles pour toujours. On les affiche au bout de 2,5 s. */
-setTimeout(function(){
-  if (typeof initReveal === 'function') return;
-  var els = document.querySelectorAll('.reveal');
-  for (var i = 0; i < els.length; i++) els[i].classList.add('in');
-}, 2500);
 </script>
 </body>
 </html>
