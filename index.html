@@ -663,6 +663,7 @@ body[data-motion="off"] *{animation:none!important}
     </div>
     <!-- Rachats vérifiés on-chain (/dex/status, lecture InSwap côté serveur).
          Caché tant que l'API n'a pas répondu : aucune valeur fabriquée. -->
+    <p class="sub" id="pl-dex-state">Rachats on-chain : chargement…</p>
     <div class="pl-onchain" id="pl-dex" hidden>
       <div class="pl-onchain-head">⛓️ <b id="pl-dex-count">—</b> rachats vérifiés on-chain · <b id="pl-dex-fa">—</b> $FA ← <b id="pl-dex-fb">—</b> FB</div>
       <div class="pl-onchain-liste" id="pl-dex-liste"></div>
@@ -768,6 +769,148 @@ body[data-motion="off"] *{animation:none!important}
   </div>
 </div>
 
+<script>
+/* ===== LIVE POOLS API ===== */
+(function(){
+  const API="https://fractal-arena-server-production.up.railway.app";
+  const DEX_BURN_URL="https://inswap.net/swap?t0=FractalArena&t1=sFB___000";
+  const REQUEST_TIMEOUT=8000;
+  const FIRST_RETRY=1500;
+  const nonNegative=value=>typeof value==="number"&&Number.isFinite(value)&&value>=0;
+  // A single, time-limited request per feed: a slow response cannot block the
+  // next refresh or overwrite a newer response. Resume when the tab returns.
+  function watchFeed(path, interval, render, unavailable){
+    let timer, pending=false, failures=0;
+    async function refresh(){
+      clearTimeout(timer);
+      if(pending||document.hidden)return;
+      pending=true;
+      const controller=new AbortController();
+      const timeout=setTimeout(()=>controller.abort(),REQUEST_TIMEOUT);
+      try{
+        const r=await fetch(API+path,{cache:"no-store",signal:controller.signal});
+        if(!r.ok)throw new Error("HTTP "+r.status);
+        render(await r.json());
+        failures=0;
+      }catch(e){
+        failures++;
+        unavailable();
+      }finally{
+        clearTimeout(timeout);
+        pending=false;
+        const delay=failures?Math.min(interval,FIRST_RETRY*2**Math.min(5,failures-1)):interval;
+        if(!document.hidden)timer=setTimeout(refresh,delay);
+      }
+    }
+    document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();else clearTimeout(timer);});
+    window.addEventListener("online",refresh);
+    window.addEventListener("pageshow",e=>{if(e.persisted)refresh();});
+    refresh();
+  }
+  const $=id=>document.getElementById(id);
+  const nf=new Intl.NumberFormat('fr-FR'), counts=new WeakMap();
+  function countTo(el,target){
+    if(!el)return;
+    const previous=counts.get(el);
+    if(previous?.target===target)return;
+    const label=el.firstChild;
+    const paint=v=>{label.nodeValue=nf.format(v);state.value=v;};
+    const state={target,value:previous?.value??target};
+    counts.set(el,state);
+    if(!previous||previous.value===target||matchMedia("(prefers-reduced-motion: reduce)").matches){
+      paint(target);return;
+    }
+    const from=previous.value,t0=performance.now(),dur=800;
+    requestAnimationFrame(function step(t){
+      if(counts.get(el)!==state)return;
+      const p=Math.max(0,Math.min(1,(t-t0)/dur));
+      paint(Math.round(from+(target-from)*(1-Math.pow(1-p,3))));
+      if(p<1)requestAnimationFrame(step);
+    });
+  }
+  const setT=(el,v)=>{if(el)el.textContent=v;};
+  let dexOk=false, statsOk=false;
+  let cumulOnchain=0; // dernier cumul on-chain vérifié (t.fa) — le nombre affiché ne redescend jamais
+  const LIB_ONCHAIN='déjà rachetés sur le marché — cumul vérifié on-chain';
+  const LIB_DB='déduits des pools de rachat';
+  function renderStats(j){
+      const on=j?.players?.online,pl=j?.players?.total,cb=j?.players?.total_combats;
+      const bb=j?.buyback_pool||{},hum=bb.pools?.human;
+      let complete=true;
+      for(const [suffix,value] of [["online",on],["players",pl],["combats",cb]]){
+        if(!nonNegative(value)){complete=false;continue;}
+        countTo($("pl-"+suffix),value);countTo($("h-"+suffix),value);
+      }
+      if(bb.buyback_wallet)setT($('pl-bb-wallet'),bb.buyback_wallet);
+      // 3 poches de l'instance HUMAINE (rachat / brûlage / cagnotte), telles que renvoyées
+      // par /stats (modèle 3 pools × 2 instances — les pools agents sont séparés).
+      ["buyback","burn","pot"].forEach((k,i)=>{
+        const p=hum?hum[k]:null;if(!p)return;
+        const total=p.total||0,thr=p.threshold||1;
+        countTo($('pl-p'+i),total);
+        const fill=$('pl-p'+i+'-fill');if(fill)fill.style.width=Math.min(100,total/thr*100)+"%";
+        setT($('pl-p'+i+'-sub'),nf.format(total)+" / "+nf.format(thr));
+        const note=$('pl-p'+i+'-note');if(!note)return;
+        const lc=p.last_confirm;
+        const dd=lc&&lc.at?new Date(lc.at).toLocaleDateString('fr-FR',{day:'2-digit',month:'short'}):null;
+        if(k==="buyback"){
+          if(lc&&dd){note.innerHTML="Dernier rachat : "+(lc.amount!=null?nf.format(lc.amount)+" $FA · ":"")+dd+" · <a target='_blank' rel='noopener' href='"+DEX_BURN_URL+"'>InSwap</a>";}
+          else if(p.threshold_reached_at){note.innerHTML="⏳ Seuil atteint — rachat selon le budget disponible du staking.";}
+          else{note.innerHTML="Rachat au seuil, sous réserve du budget disponible du staking.";}
+        }else if(k==="burn"){
+          if(lc&&dd){note.innerHTML="🔥 Dernier brûlage : "+(lc.amount!=null?nf.format(lc.amount)+" $FA · ":"")+dd;}
+          else if(p.threshold_reached_at){note.innerHTML="🔥 Seuil atteint — brûlage imminent";}
+          else{note.innerHTML="🔥 Supply détruite à jamais au seuil.";}
+        }else{
+          if(lc&&dd){note.innerHTML="🥁 Tirage : 1 FB divisé entre les joueurs actifs · "+dd;}
+          else if(p.threshold_reached_at){note.innerHTML="🥁 Seuil atteint — tirage imminent";}
+          else{note.innerHTML="🎰 1 FB divisé entre les actifs au seuil.";}
+        }      });
+      /* « déjà rachetés » : le total on-chain (pollDex) fait foi dès qu'il a
+         répondu — /stats (tranches DB) n'est que l'amorçage. Le libellé dit
+         toujours quelle grandeur est affichée, et le nombre ne diminue jamais. */
+      if(!dexOk){
+        if(cumulOnchain>0){
+          // une valeur on-chain a déjà été vérifiée : ne jamais repasser en dessous
+          setT($('pl-total-bought'),nf.format(cumulOnchain)+' $FA');
+          setT($('pl-total-bought-lib'),LIB_ONCHAIN);
+        }else if(nonNegative(bb.total_bought)){
+          setT($('pl-total-bought'),nf.format(bb.total_bought)+' $FA');
+          setT($('pl-total-bought-lib'),LIB_DB);
+        }
+      }
+      if(!complete)throw new Error("Statistiques incomplètes");
+      $('pl-dot').style.background="var(--live)";setT($('pl-status'),"En direct");$('pl-status').style.color="var(--live)";
+      statsOk=true;
+  }
+  watchFeed("/stats",5000,renderStats,()=>{
+    $('pl-dot').style.background="rgba(255,255,255,.25)";
+    setT($('pl-status'),statsOk?"Actualisation…":"Nouvelle tentative…");
+    $('pl-status').style.color="var(--ink-dim)";
+  });
+  /* Rachats vérifiés on-chain — même source que l'écran Buyback du jeu
+     (/dex/status : le serveur lit l'Open API InSwap, cache 60 s → poll 60 s). */
+  function renderDex(j){
+      const d=j?.dex,t=d?.buyback_totals;
+      if(!t||![t.count,t.fa,t.fb].every(nonNegative))throw new Error("Rachats incomplets");
+      dexOk=true;
+      setT($('pl-dex-count'),nf.format(t.count));setT($('pl-dex-fa'),nf.format(t.fa||0));setT($('pl-dex-fb'),(t.fb||0).toFixed(2));
+      setT($('pl-total-bought'),nf.format(t.fa||0)+' $FA');
+      cumulOnchain=t.fa||0;
+      setT($('pl-total-bought-lib'),LIB_ONCHAIN);
+      const ul=$('pl-dex-liste');
+      if(ul)ul.innerHTML=(d.buybacks||[]).slice(0,4).map(b=>"<div class='pl-onchain-item'><span>"+new Date(b.ts*1000).toLocaleDateString('fr-FR',{day:'2-digit',month:'short'})+"</span><b>"+nf.format(b.fa||0)+" $FA</b><span>← "+(+b.fb||0).toFixed(2)+" FB</span></div>").join("");
+      $('pl-dex').hidden=false;
+      $('pl-dex-state').hidden=true;
+  }
+  watchFeed("/dex/status",60000,renderDex,()=>{
+    const note=$('pl-dex-state');
+    setT(note,dexOk?"Rachats on-chain : actualisation en cours…":"Rachats on-chain : nouvelle tentative de connexion…");
+    note.hidden=false;
+  });
+})();
+
+</script>
 <script>
 /* ===== TWEAK DEFAULTS (persistés par l'hôte) ===== */
 const TWEAKS = /*EDITMODE-BEGIN*/{
@@ -951,93 +1094,6 @@ function drawGrid(c1,sp){
 function hexA(hex,a){hex=hex.replace('#','');if(hex.length===3)hex=hex.split('').map(c=>c+c).join('');
   const n=parseInt(hex,16);return`rgba(${n>>16},${(n>>8)&255},${n&255},${a})`;}
 resize();
-
-/* ===== LIVE POOLS API ===== */
-(function(){
-  const API="https://fractal-arena-server-production.up.railway.app";
-  const DEX_BURN_URL="https://inswap.net/swap?t0=FractalArena&t1=sFB___000";
-  const POLL=5000;
-  const $=id=>document.getElementById(id);
-  const nf=new Intl.NumberFormat('fr-FR');const shown={};
-  function countTo(el,target){if(!el)return;const small=el.querySelector('small');const suf=small?small.outerHTML:'';
-    const from=shown[el.id]||0;if(from===target){el.innerHTML=nf.format(target)+suf;return;}
-    const t0=performance.now(),dur=800;
-    (function step(t){const p=Math.min(1,(t-t0)/dur),e=1-Math.pow(1-p,3),v=Math.round(from+(target-from)*e);
-      el.innerHTML=nf.format(v)+suf;if(p<1)requestAnimationFrame(step);else shown[el.id]=target;})(performance.now());}
-  const setT=(el,v)=>{if(el)el.textContent=v;};
-  let dexOk=false; // /dex/status a répondu au moins une fois (déclaré AVANT le premier poll())
-  let cumulOnchain=0; // dernier cumul on-chain vérifié (t.fa) — le nombre affiché ne redescend jamais
-  const LIB_ONCHAIN='déjà rachetés sur le marché — cumul vérifié on-chain';
-  const LIB_DB='déduits des pools de rachat';
-  async function poll(){
-    try{
-      const r=await fetch(API+"/stats",{cache:"no-store"});if(!r.ok)throw 0;const j=await r.json();
-      $('pl-dot').style.background="var(--live)";$('pl-status').textContent="En direct";$('pl-status').style.color="var(--live)";
-      const bb=j.buyback_pool||{};
-      const byInstance=(bb.pools&&typeof bb.pools==="object"&&!Array.isArray(bb.pools))?bb.pools:null;
-      const hum=byInstance?byInstance.human:null;
-      if(bb.buyback_wallet)setT($('pl-bb-wallet'),bb.buyback_wallet);
-      // 3 poches de l'instance HUMAINE (rachat / brûlage / cagnotte), telles que renvoyées
-      // par /stats (modèle 3 pools × 2 instances — les pools agents sont séparés).
-      ["buyback","burn","pot"].forEach((k,i)=>{
-        const p=hum?hum[k]:null;if(!p)return;
-        const total=p.total||0,thr=p.threshold||1;
-        countTo($('pl-p'+i),total);
-        const fill=$('pl-p'+i+'-fill');if(fill)fill.style.width=Math.min(100,total/thr*100)+"%";
-        setT($('pl-p'+i+'-sub'),nf.format(total)+" / "+nf.format(thr));
-        const note=$('pl-p'+i+'-note');if(!note)return;
-        const lc=p.last_confirm;
-        const dd=lc&&lc.at?new Date(lc.at).toLocaleDateString('fr-FR',{day:'2-digit',month:'short'}):null;
-        if(k==="buyback"){
-          if(lc&&dd){note.innerHTML="Dernier rachat : "+(lc.amount!=null?nf.format(lc.amount)+" $FA · ":"")+dd+" · <a target='_blank' rel='noopener' href='"+DEX_BURN_URL+"'>InSwap</a>";}
-          else if(p.threshold_reached_at){note.innerHTML="⏳ Seuil atteint — rachat selon le budget disponible du staking.";}
-          else{note.innerHTML="Rachat au seuil, sous réserve du budget disponible du staking.";}
-        }else if(k==="burn"){
-          if(lc&&dd){note.innerHTML="🔥 Dernier brûlage : "+(lc.amount!=null?nf.format(lc.amount)+" $FA · ":"")+dd;}
-          else if(p.threshold_reached_at){note.innerHTML="🔥 Seuil atteint — brûlage imminent";}
-          else{note.innerHTML="🔥 Supply détruite à jamais au seuil.";}
-        }else{
-          if(lc&&dd){note.innerHTML="🥁 Tirage : 1 FB divisé entre les joueurs actifs · "+dd;}
-          else if(p.threshold_reached_at){note.innerHTML="🥁 Seuil atteint — tirage imminent";}
-          else{note.innerHTML="🎰 1 FB divisé entre les actifs au seuil.";}
-        }      });
-      const on=j.players?.online||0,pl=j.players?.total||0,cb=j.players?.total_combats||0;
-      countTo($('pl-online'),on);countTo($('pl-players'),pl);countTo($('pl-combats'),cb);
-      /* « déjà rachetés » : le total on-chain (pollDex) fait foi dès qu'il a
-         répondu — /stats (tranches DB) n'est que l'amorçage. Le libellé dit
-         toujours quelle grandeur est affichée, et le nombre ne diminue jamais. */
-      if(!dexOk){
-        if(cumulOnchain>0){
-          // une valeur on-chain a déjà été vérifiée : ne jamais repasser en dessous
-          setT($('pl-total-bought'),nf.format(cumulOnchain)+' $FA');
-          setT($('pl-total-bought-lib'),LIB_ONCHAIN);
-        }else{
-          setT($('pl-total-bought'),nf.format(bb.total_bought||0)+' $FA');
-          setT($('pl-total-bought-lib'),LIB_DB);
-        }
-      }
-      countTo($('h-online'),on);countTo($('h-players'),pl);countTo($('h-combats'),cb);
-    }catch(e){$('pl-dot').style.background="rgba(255,255,255,.25)";$('pl-status').textContent="Hors ligne";$('pl-status').style.color="var(--ink-dim)";}
-  }
-  poll();setInterval(poll,POLL);
-  /* Rachats vérifiés on-chain — même source que l'écran Buyback du jeu
-     (/dex/status : le serveur lit l'Open API InSwap, cache 60 s → poll 60 s). */
-  async function pollDex(){
-    try{
-      const r=await fetch(API+"/dex/status",{cache:"no-store"});if(!r.ok)throw 0;const j=await r.json();
-      const d=j.dex||{},t=d.buyback_totals;if(!t||!t.count)return;
-      dexOk=true;
-      setT($('pl-dex-count'),nf.format(t.count));setT($('pl-dex-fa'),nf.format(t.fa||0));setT($('pl-dex-fb'),(t.fb||0).toFixed(2));
-      setT($('pl-total-bought'),nf.format(t.fa||0)+' $FA');
-      cumulOnchain=t.fa||0;
-      setT($('pl-total-bought-lib'),LIB_ONCHAIN);
-      const ul=$('pl-dex-liste');
-      if(ul)ul.innerHTML=(d.buybacks||[]).slice(0,4).map(b=>"<div class='pl-onchain-item'><span>"+new Date(b.ts*1000).toLocaleDateString('fr-FR',{day:'2-digit',month:'short'})+"</span><b>"+nf.format(b.fa||0)+" $FA</b><span>← "+(+b.fb||0).toFixed(2)+" FB</span></div>").join("");
-      $('pl-dex').hidden=false;
-    }catch(e){}
-  }
-  pollDex();setInterval(pollDex,60000);
-})();
 
 /* ===== TWEAKS UI ===== */
 function persist(){window.parent&&window.parent.postMessage({type:'__edit_mode_set_keys',edits:TWEAKS},'*');}
